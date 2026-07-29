@@ -7,10 +7,16 @@ Python Agent Core - Combines Hermes Intelligence with OpenClaw Capabilities
 import asyncio
 import json
 import os
+import sys
+import uvicorn
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from pathlib import Path
-import subprocess
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 class HermesClawAgent:
     """
@@ -148,7 +154,7 @@ class HermesClawAgent:
     
     async def _start_api_server(self):
         """Start the unified API server"""
-        # This would start the REST and WebSocket servers
+        # FastAPI server starts via uvicorn in main(), not here
         pass
     
     async def process_message(self, message: Dict) -> Dict:
@@ -401,18 +407,117 @@ class OpenClawGateway:
             pass
 
 
-# Main entry point
-async def main():
+# --- FastAPI Application ---
+
+class MessageRequest(BaseModel):
+    platform: str = "api"
+    user_id: str = "unknown"
+    content: str
+    source: str = "api"
+
+class MessageResponse(BaseModel):
+    type: str
+    content: str
+    platform: str
+
+class SearchRequest(BaseModel):
+    query: str
+
+class LearnRequest(BaseModel):
+    input: str
+    output: str
+
+# Global agent instance (set during startup)
+agent: Optional[HermesClawAgent] = None
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup and shutdown lifecycle"""
+    global agent
     agent = HermesClawAgent()
     await agent.start()
-    
-    # Keep running
-    try:
-        while True:
-            await asyncio.sleep(1)
-    except KeyboardInterrupt:
-        print("\nShutting down HermesClaw...")
+    yield
+    print("\nShutting down HermesClaw...")
+
+app = FastAPI(
+    title="HermesClaw API",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+async def health():
+    return {
+        "status": "ok",
+        "name": "HermesClaw",
+        "version": "1.0.0",
+        "timestamp": datetime.now().isoformat()
+    }
+
+
+@app.get("/skills", response_model=List[Dict])
+async def get_skills():
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    return [{"name": s.name, "description": s.description, "triggers": s.triggers} for s in agent.skills.skills]
+
+
+@app.post("/skills/learn")
+async def learn_skill(req: LearnRequest):
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    if agent.config.get('python_agent', {}).get('learning_enabled'):
+        await agent.learning.learn_from_interaction(req.input, req.output)
+        return {"status": "learned", "input": req.input, "output": req.output}
+    return {"status": "learning_disabled"}
+
+
+@app.post("/process", response_model=MessageResponse)
+async def process_message(req: MessageRequest):
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    result = await agent.process_message(req.model_dump())
+    return MessageResponse(**result)
+
+
+@app.get("/memory")
+async def get_memories():
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    return agent.memory.memories[-50:]  # last 50
+
+
+@app.post("/memory/search")
+async def search_memory(req: SearchRequest):
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    results = await agent.memory.search(req.query)
+    return results
+
+
+@app.get("/plugins")
+async def get_plugins():
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    return list(agent.plugins.plugins.keys())
+
+
+@app.get("/tools")
+async def get_tools():
+    if not agent:
+        raise HTTPException(503, "Agent not initialized")
+    return list(agent.tools.tools.keys())
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    port = int(os.environ.get("PYTHON_AGENT_PORT", "8080"))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)

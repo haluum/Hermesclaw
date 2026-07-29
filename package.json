@@ -1,0 +1,15 @@
+{
+  "name": "hermes-claw",
+  "version": "1.0.0",
+  "description": "HermesClaw - Combined AI Agent System",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install --prefix src/node",
+    "start": "python start.py",
+    "start:py": "python src/python/main.py",
+    "start:node": "npm start --prefix src/node",
+    "setup": "python setup.py"
+  },
+  "keywords": ["ai", "agent", "hermes", "openclaw"],
+  "license": "MIT"
+}

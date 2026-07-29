@@ -2,6 +2,7 @@
 """
 HermesClaw - Unified Start Script
 Starts both Python Agent and Node.js Gateway
+Cross-platform (Windows/macOS/Linux)
 """
 
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import os
 import signal
 import time
+import platform
 from pathlib import Path
 
 class HermesClawStarter:
@@ -16,6 +18,7 @@ class HermesClawStarter:
         self.python_process = None
         self.node_process = None
         self.running = True
+        self.is_windows = platform.system() == "Windows"
         
     def start(self):
         print("=" * 60)
@@ -23,8 +26,9 @@ class HermesClawStarter:
         print("=" * 60)
         
         # Setup signal handlers
-        signal.signal(signal.SIGINT, self.shutdown)
-        signal.signal(signal.SIGTERM, self.shutdown)
+        if not self.is_windows:
+            signal.signal(signal.SIGINT, self.shutdown)
+            signal.signal(signal.SIGTERM, self.shutdown)
         
         # Start Python Agent
         print("\n[1/2] Starting Python Agent...")
@@ -40,8 +44,7 @@ class HermesClawStarter:
         print("\nServices:")
         print(f"  - Python Agent: http://localhost:8080")
         print(f"  - Node Gateway: http://localhost:18789")
-        print(f"  - REST API: http://localhost:8080/api")
-        print(f"  - WebSocket: ws://localhost:18789")
+        print(f"  - REST API: http://localhost:8080")
         print("\nPress Ctrl+C to stop all services")
         print("=" * 60)
         
@@ -56,31 +59,36 @@ class HermesClawStarter:
     def start_python_agent(self):
         try:
             self.python_process = subprocess.Popen(
-                [sys.executable, "src/python/main.py"],
-                cwd=os.getcwd(),
+                [sys.executable, "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"],
+                cwd=self._resolve_path("src/python"),
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
+                stderr=subprocess.STDOUT
             )
-            print("  ✓ Python Agent started (PID: {})".format(self.python_process.pid))
-            time.sleep(2)  # Give it time to start
+            print(f"  ✓ Python Agent started (PID: {self.python_process.pid})")
+            time.sleep(2)
         except Exception as e:
             print(f"  ✗ Failed to start Python Agent: {e}")
     
     def start_node_gateway(self):
         try:
+            node_cmd = ["npm.cmd" if self.is_windows else "npm", "start"]
             self.node_process = subprocess.Popen(
-                ["npm", "start"],
-                cwd=os.path.join(os.getcwd(), "src/node"),
+                node_cmd,
+                cwd=self._resolve_path("src/node"),
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
+                stderr=subprocess.STDOUT
             )
-            print("  ✓ Node.js Gateway started (PID: {})".format(self.node_process.pid))
-            time.sleep(2)  # Give it time to start
+            print(f"  ✓ Node.js Gateway started (PID: {self.node_process.pid})")
+            time.sleep(2)
         except Exception as e:
             print(f"  ✗ Failed to start Node.js Gateway: {e}")
     
+    def _resolve_path(self, rel_path: str) -> str:
+        """Resolve relative path from script directory"""
+        script_dir = Path(__file__).parent.absolute()
+        return str(script_dir / rel_path)
+    
     def check_processes(self):
-        # Check if processes are still running
         if self.python_process and self.python_process.poll() is not None:
             print("\n⚠ Python Agent stopped unexpectedly")
             self.shutdown()
@@ -95,13 +103,19 @@ class HermesClawStarter:
         
         if self.python_process:
             print("  Stopping Python Agent...")
-            self.python_process.terminate()
-            self.python_process.wait(timeout=5)
+            if self.is_windows:
+                self.python_process.kill()
+            else:
+                self.python_process.terminate()
+                self.python_process.wait(timeout=5)
         
         if self.node_process:
             print("  Stopping Node.js Gateway...")
-            self.node_process.terminate()
-            self.node_process.wait(timeout=5)
+            if self.is_windows:
+                self.node_process.kill()
+            else:
+                self.node_process.terminate()
+                self.node_process.wait(timeout=5)
         
         print("\n✓ HermesClaw stopped successfully")
         sys.exit(0)
